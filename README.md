@@ -1,69 +1,44 @@
-# Firma de resguardos — PWA
+# Firma de resguardos — PWA (v8)
 
-App para **firmar resguardos en PDF** con el dedo o pluma táctil, directo en tablet o móvil.
-Funciona **sin conexión** una vez instalada y guarda todo **en el dispositivo** (no sube nada a ningún servidor).
-
-## Qué incluye
-
-- **Cargar PDFs** desde el dispositivo, o **importar una carpeta completa** de golpe (en navegadores compatibles).
-- Al abrir un PDF: **tira de miniaturas** de todas las hojas; tocas la hoja y se **agranda** para firmar encima.
-- **Firma a mano** con eventos de puntero: la pluma usa **presión** (trazo más grueso al apretar); el dedo también funciona. Controles de grosor, **deshacer** y **limpiar hoja**.
-- **Tablero** con conteos de **Pendientes**, **Firmados** y **Por exportar**; cada chip filtra la lista.
-- **Buscador** por nombre para encontrar rápido entre muchos PDFs.
-- **Estados con color**: Pendiente (amarillo), Firmado (verde), Por exportar (azul), Eliminado (rojo, en papelera con restaurar).
-- **Exportar** el PDF ya firmado y **guardarlo en el dispositivo** (elige carpeta de destino donde el navegador lo permite). Exportación individual o **en lote** desde la cola.
+Firma resguardos en PDF con el dedo o pluma en Android, iPhone y iPad, sin imprimir.
+Funciona sin conexión y, con sesión iniciada, sincroniza entre equipos con Supabase.
 
 ## Archivos
 
-```
-firma-resguardos/
-├─ index.html      ← la app (todo el código)
-├─ manifest.json   ← datos de la PWA (nombre, íconos, color)
-├─ sw.js           ← service worker (funcionamiento sin conexión)
-└─ icons/
-   ├─ icon-192.png
-   ├─ icon-512.png
-   └─ icon-maskable-512.png
-```
+| Archivo | Qué hace |
+|---|---|
+| `index.html` | Pantallas y estilos |
+| `app.js` | Lista, hoja de firma, exportación y sincronización |
+| `datos.js` | Almacenamiento local, firmas como trazos y mezcla de cambios |
+| `supabase-sync.js` | Acceso a Supabase (sesión, tabla, PDFs) |
+| `sw.js` | Uso sin conexión y "Compartir → Resguardos" |
+| `lib/` | pdf.js 3.11.174, pdf-lib 1.17.1 y supabase-js 2.121.0 (copias propias, versión fija) |
 
-Sube **toda la carpeta tal cual**. La PWA necesita **HTTPS** (todos los hosts de abajo lo dan gratis; `localhost` también sirve para pruebas).
+Sube **toda la carpeta**, incluida `lib/`. Si falta un archivo de la lista de `sw.js`, los equipos se quedan en la versión anterior.
 
----
+## Pasar de v7 a v8
 
-## Opción gratis para hospedar (además de GitHub Pages)
+1. En cada equipo con v7: menú ⋯ → **Exportar respaldo**.
+2. Prueba v8 en una dirección de vista previa de Cloudflare con **"Usar solo en este dispositivo"**. La vista previa usa la **misma base de datos** que producción, así que no inicies sesión ahí hasta estar conforme.
+3. Publica y actualiza **todos los equipos el mismo día** con la campana. La v7 no sabe leer las firmas nuevas (trazos) y puede revivir borrados.
+4. Abre cada equipo con conexión y revisa en ⋯ que diga "Conectado" sin "por subir".
 
-Cualquiera sirve PDFs y archivos estáticos por HTTPS, requisito para que la PWA se instale y trabaje offline. De más fácil a más potente:
+No requiere cambios en la base de datos. Usa la tabla `resguardos` y los buckets `originales` y `firmados` de v7.
 
-| Opción | Por qué elegirla | Cómo subir |
-|---|---|---|
-| **Netlify** | La más simple. **Arrastras la carpeta** a la web y queda publicada. | netlify.com → Add new site → *Deploy manually* (arrastrar carpeta). Tier gratis: ~100 GB/mes. |
-| **Cloudflare Pages** | **Ancho de banda ilimitado** en el plan gratis y CDN muy rápido. Ideal si la usarán muchas personas. | pages.dev → conectas repo de GitHub/GitLab, o subes con la CLI *Wrangler*. |
-| **Vercel** | Despliegue automático desde Git, muy pulido. | vercel.com → importas el repo. Tier *Hobby* gratis para uso personal. |
-| **Firebase Hosting** | De Google, HTTPS sólido, buen tier gratis. | `npm i -g firebase-tools` → `firebase init hosting` → `firebase deploy`. |
-| **GitHub Pages** | Lo que ya usas; perfecto si trabajas desde un repo. | Settings → Pages → rama y carpeta. |
+**Volver a v7:** es posible, pero no mostrará las firmas hechas en v8 y tendrá que bajar los PDFs de la nube. Usa los respaldos del paso 1.
 
-**Recomendación rápida:** si quieres “arrastrar y listo”, usa **Netlify**. Si esperas mucho tráfico, **Cloudflare Pages**.
-(Nota: Render y Railway siguen siendo gratis para estáticos, pero su enfoque es más para apps con backend; para esta app no hace falta.)
+## Cómo sincroniza
 
----
+- Solo sube lo que cambió. Antes de guardar comprueba que nadie más haya modificado la fila; si cambió, mezcla y reintenta.
+- Dos personas pueden firmar el mismo resguardo sin conexión: se conservan ambas firmas.
+- El mismo PDF (nombre y contenido) recibe el mismo identificador en todos los equipos.
+- "Borrar definitivo" quita los PDFs y deja una marca `(borrado)` en la tabla. **No borres esas filas a mano.**
 
-## Instalar como app en la tablet / móvil
+## Publicar cambios
 
-1. Abre la URL pública en **Chrome** (Android) o **Safari** (iPhone/iPad).
-2. **Android/Chrome:** menú ⋮ → *Instalar app* / *Agregar a pantalla de inicio*.
-3. **iPad/iPhone (Safari):** botón Compartir → *Agregar a inicio*.
-4. Se abre a pantalla completa, sin barra del navegador, y ya trabaja **sin conexión**.
+Edita los archivos y sube el número de `CACHE` en `sw.js` (`resguardos-v9`, etc.).
 
----
+## Seguridad
 
-## Compatibilidad de “elegir/guardar carpeta”
-
-- **Android Chrome y Chrome/Edge de escritorio:** soportan elegir carpeta de origen y carpeta de destino al exportar (File System Access API).
-- **iPhone/iPad (Safari):** no expone esa API; ahí la app usa el selector de archivos de iOS para cargar, y al exportar abre la hoja de **Compartir/Guardar en Archivos**. Funciona igual, solo con un paso más.
-
-## Notas técnicas
-
-- Render de PDF con **pdf.js**; la firma se incrusta con **pdf-lib**. Ambas se cargan desde cdnjs y el service worker las guarda para uso offline.
-- Los resguardos se guardan en **IndexedDB** del dispositivo. No hay nube ni cuentas.
-- La firma se coloca cubriendo la hoja seleccionada respetando la posición donde dibujaste. Pensado para hojas en orientación normal; si algún PDF trae páginas rotadas, revisa la posición tras exportar.
-- Para publicar una **actualización**: cambia algo en `index.html` y sube el número de versión en `sw.js` (`const CACHE = "resguardos-v2"`), así los dispositivos toman la versión nueva.
+- En Supabase, desactiva el registro de usuarios nuevos: las reglas dan acceso a cualquier cuenta con sesión.
+- Nunca pongas la llave `service_role` en estos archivos.

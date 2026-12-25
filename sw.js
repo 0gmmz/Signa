@@ -1,25 +1,19 @@
-/* Firma de resguardos — service worker
-   - Cache-first del "app shell" + librerías (uso sin conexión).
-   - Recibe PDFs compartidos desde otra app (Web Share Target) y los guarda
-     directo en IndexedDB, sin servidor. Sube CACHE al cambiar index.html. */
-const CACHE = "resguardos-v7";
+/* Firma de resguardos — service worker (v8)
+   - Guarda la app completa para usarla sin conexión.
+   - Recibe PDFs con "Compartir → Resguardos" (Android).
+   - AL PUBLICAR CUALQUIER CAMBIO: sube el número de CACHE. */
+const CACHE = "resguardos-v8.1";
 
+// Todo es propio y con versión fija: no depende de otros sitios
 const ASSETS = [
-  "./",
-  "./index.html",
-  "./manifest.json",
-  "./supabase-sync.js",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/icon-maskable-512.png",
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js",
-  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"
+  "./", "./manifest.json", "./app.js", "./datos.js", "./supabase-sync.js",
+  "./lib/supabase.min.js", "./lib/pdf.min.js", "./lib/pdf.worker.min.js", "./lib/pdf-lib.min.js",
+  "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
 ];
 
+// Si algo no baja, la instalación falla completa y sigue la versión anterior
 self.addEventListener("install", (e)=>{
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(()=>{})));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache:"reload" })))));
 });
 self.addEventListener("activate", (e)=>{
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));
@@ -46,7 +40,7 @@ async function swAddResguardo(fileName, buf){
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2,7);
   const item = {
     id, name: (fileName||"compartido").replace(/\.pdf$/i,""), fileName: fileName||"compartido.pdf",
-    status:"pendiente", size: buf.byteLength, pages:null, pdf: buf, signatures:{}, firmasReq:3,
+    status:"pendiente", size: buf.byteLength, pages:null, pdf: buf, signatures:{}, firmasReq:3, _shared:true,
     createdAt: Date.now(), signedAt:null, exportedAt:null
   };
   await new Promise((res, rej)=>{
@@ -84,18 +78,11 @@ self.addEventListener("fetch", (e)=>{
     e.respondWith(handleShare(req));
     return;
   }
-  if (req.method !== "GET") return;
+  if (req.method !== "GET" || url.origin !== location.origin) return;   // Supabase va directo a la red
 
-  e.respondWith(
-    caches.match(req).then(hit => {
-      if (hit) return hit;
-      return fetch(req).then(res => {
-        if (res && res.ok && (url.origin === location.origin || url.host.includes("cdnjs.cloudflare.com"))){
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy));
-        }
-        return res;
-      }).catch(()=> caches.match("./index.html"));
-    })
-  );
+  e.respondWith((async ()=>{
+    const cache = await caches.open(CACHE);
+    const hit = await cache.match(req.mode === "navigate" ? "./" : req, { ignoreSearch: req.mode === "navigate" });
+    return hit || fetch(req);
+  })());
 });
