@@ -33,11 +33,13 @@ function onAuthChange(cb){
 }
 
 /* ---------- PDFs en Storage ---------- */
+// El PDF original nunca cambia (el id sale de su contenido). Si ya está en la nube,
+// lo haya subido quien lo haya subido, sirve tal cual: no se pide permiso de sobrescribir.
 async function uploadOriginal(id, buf){
   const path = id + ".pdf";
   const { error } = await sb.storage.from("originales")
-    .upload(path, new Blob([buf], { type:"application/pdf" }), { upsert:true, contentType:"application/pdf" });
-  if (error) throw error;
+    .upload(path, new Blob([buf], { type:"application/pdf" }), { upsert:false, contentType:"application/pdf" });
+  if (error && !(String(error.statusCode) === "409" || /already exists|duplicate/i.test(error.message + " " + error.error))) throw error;
   return path;
 }
 async function getPdf(path){

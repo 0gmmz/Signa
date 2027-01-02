@@ -12,6 +12,7 @@ Funciona sin conexión y, con sesión iniciada, sincroniza entre equipos con Sup
 | `datos.js` | Almacenamiento local, firmas como trazos y mezcla de cambios |
 | `supabase-sync.js` | Acceso a Supabase (sesión, tabla, PDFs) |
 | `sw.js` | Uso sin conexión y "Compartir → Resguardos" |
+| `supabase/permisos-equipo.sql` | Permisos para que las cuentas compartan todo (solo si la app avisa que falta permiso) |
 | `lib/` | pdf.js 3.11.174, pdf-lib 1.17.1 y supabase-js 2.121.0 (copias propias, versión fija) |
 
 Sube **toda la carpeta**, incluida `lib/`. Si falta un archivo de la lista de `sw.js`, los equipos se quedan en la versión anterior.
@@ -33,6 +34,11 @@ No requiere cambios en la base de datos. Usa la tabla `resguardos` y los buckets
 - Dos personas pueden firmar el mismo resguardo sin conexión: se conservan ambas firmas.
 - El mismo PDF (nombre y contenido) recibe el mismo identificador en todos los equipos.
 - "Borrar definitivo" quita los PDFs y deja una marca `(borrado)` en la tabla. **No borres esas filas a mano.**
+
+## Si un equipo no sincroniza (punto rojo)
+
+Toca el círculo de la cuenta: dice qué resguardo falló, el motivo y el detalle técnico.
+Si dice "La nube no dio permiso a esta cuenta", ejecuta `supabase/permisos-equipo.sql` en Supabase → SQL Editor.
 
 ## Traer PDFs de OneDrive
 

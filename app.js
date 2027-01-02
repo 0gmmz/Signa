@@ -1338,9 +1338,11 @@ function setCloudStatus(state, text){
   }
   $("#btnMore").setAttribute("aria-label", u ? `Cuenta de ${mail}. ${text}` : "Cuenta y respaldo. Sin sesión");
   const full = meta.full_name || meta.name;
-  $("#acctName").textContent = u ? (full || mail) : "Sin sesión";
+  $("#acctName").innerHTML = u ? escapeHtml(full || mail).replace("@","<wbr>@") : "Sin sesión";   // el correo se corta en la @
   $("#acctMail").textContent = !u ? "Solo en este equipo" : full ? mail : "Cuenta activa";
   $("#cloudStatus").textContent = text;
+  const det = $("#acctDetail"); det.hidden = !(u && state==="off" && cloud.failed && cloud.err);
+  if (!det.hidden) det.textContent = "Detalle: " + cloud.err.raw;
   $("#btnSyncNow").hidden = !u; $("#btnLogin").hidden = !!u || !window.Cloud; $("#btnLogout").hidden = !u;
   $("#btnSyncNow").disabled = !!cloud.run;
   $("#btnSyncNow").textContent = cloud.run ? "Sincronizando…" : "Sincronizar ahora";
@@ -1375,7 +1377,7 @@ function updateCloudUI(){
   if (!window.Cloud) setCloudStatus("off", "La nube no está disponible en este momento.");
   else if (!cloud.user) setCloudStatus("", "Inicia sesión para ver los mismos resguardos en todos los equipos.");
   else if (!navigator.onLine) setCloudStatus(n ? "wait" : "off", n ? `Sin conexión. ${left} al volver la red.` : "Sin conexión.");
-  else if (cloud.failed) setCloudStatus("off", `No se pudo sincronizar${n ? ". "+left : ""}. Se reintentará solo.`);
+  else if (cloud.failed) setCloudStatus("off", `${cloud.err.name ? "No se pudo subir “"+cloud.err.name+"”. " : "No se pudo sincronizar. "}${cloud.err.why}${n > 1 ? " "+left+"." : ""}`);
   else if (n) setCloudStatus("wait", left+".");
   else setCloudStatus("on", cloud.okAt ? "Todo sincronizado "+ago(cloud.okAt)+"." : "Sesión activa.");
 }
@@ -1402,7 +1404,7 @@ $("#btnLogout").addEventListener("click", async ()=>{
   await window.Cloud.signOut(); cloud.user = null; cloud.okAt = 0; updateCloudUI(); toast("Sesión cerrada");
 });
 $("#btnSyncNow").addEventListener("click", async ()=>{
-  toast(await syncAll() ? "Sincronizado" : "No se pudo sincronizar; se reintentará");
+  await syncAll();                         // el resultado se ve en el mismo panel
 });
 
 function syncAll(){ return sync(true); }
@@ -1421,9 +1423,9 @@ function sync(pull){
         if (cloud.wantPull){ cloud.wantPull = false; if (await pullChanges()) render(); }
         await pushPending();
       } while (cloud.again);
-      cloud.failed = 0; cloud.wait = 0; cloud.okAt = Date.now();
+      cloud.failed = 0; cloud.wait = 0; cloud.err = null; cloud.okAt = Date.now();
     }catch(e){
-      console.error(e); ok = false; cloud.failed++;
+      console.error(e); ok = false; cloud.failed++; cloud.err = explain(e);
       cloud.wait = Math.min(300000, (cloud.wait||7500)*2);      // 15 s, 30 s… hasta 5 min
     }
     cloud.run = null;
@@ -1462,11 +1464,26 @@ async function forgetPdf(it, key){
   if (!sign || sign.item !== it) await Store.delPdf(it.id);
 }
 
+const isNetError = e => /failed to fetch|load failed|networkerror|network request failed|timeout/i.test((e && e.message) || "");
+// Motivo en palabras sencillas + el texto original para poder diagnosticar
+function explain(e){
+  const raw = (e && (e.message || e.error_description)) || String(e), code = String((e && (e.code || e.statusCode)) || "");
+  let why = "La nube rechazó el cambio.";
+  if (isNetError(e)) why = "No hubo respuesta de la nube. Revisa la conexión.";
+  else if (code==="SIN_PERMISO" || code==="42501" || code==="403" || /row-level security|permission denied|unauthorized/i.test(raw)) why = "La nube no dio permiso a esta cuenta.";
+  else if (/jwt|token|session/i.test(raw) || code==="401") why = "La sesión venció. Cierra sesión y vuelve a entrar.";
+  else if (/quota|exceeded|too large|maximum/i.test(raw) || code==="413") why = "No hay espacio en la nube o el PDF es muy grande.";
+  return { why, raw: code && !raw.includes(code) ? raw+" ("+code+")" : raw, name:(e && e.resguardo) || "" };
+}
 async function pushPending(){
-  let err = null, row = 0;
+  let err = null, net = 0;
   for (const it of pending()){
-    try{ await pushOne(it); row = 0; }
-    catch(e){ err = e; if (++row >= 2 || !navigator.onLine) break; }   // sin red: no insistir con todos
+    try{ await pushOne(it); net = 0; }
+    catch(e){                                  // uno rechazado no frena a los demás
+      console.error(it.name, e);
+      if (!err || isNetError(err)){ err = e; err.resguardo = it.name; }
+      if (isNetError(e) && (++net >= 2 || !navigator.onLine)) break;
+    }
   }
   if (err) throw err;
 }
@@ -1487,6 +1504,9 @@ async function pushOne(it){
       if (it._v === v){ it._dirty = false; delete it._revive; }
     } else {                                   // otro equipo lo cambió antes: mezclar y reintentar
       const r = await C.fetchOne(it.id);
+      if (r && r.rev === it.rev){              // nadie lo cambió y aun así no se guardó
+        const e = new Error("UPDATE sin efecto en resguardos"); e.code = "SIN_PERMISO"; throw e;
+      }
       if (!r) it.rev = null; else { const key = fileKey(it.fileName, it.size); absorbRemote(it, r); if (it.purged) await forgetPdf(it, key); }
       render();
     }

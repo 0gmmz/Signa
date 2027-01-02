@@ -2,7 +2,7 @@
    - Guarda la app completa para usarla sin conexión.
    - Recibe PDFs con "Compartir → Resguardos" (Android).
    - AL PUBLICAR CUALQUIER CAMBIO: sube el número de CACHE. */
-const CACHE = "resguardos-v8.2";
+const CACHE = "resguardos-v8.3";
 
 // Todo es propio y con versión fija: no depende de otros sitios
 const ASSETS = [
