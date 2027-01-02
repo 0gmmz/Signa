@@ -18,10 +18,10 @@ Sube **toda la carpeta**, incluida `lib/`. Si falta un archivo de la lista de `s
 
 ## Pasar de v7 a v8
 
-1. En cada equipo con v7: menú ⋯ → **Exportar respaldo**.
+1. En cada equipo con v7: menú ⋯ (en v8, el círculo de tu cuenta) → **Exportar respaldo**.
 2. Prueba v8 en una dirección de vista previa de Cloudflare con **"Usar solo en este dispositivo"**. La vista previa usa la **misma base de datos** que producción, así que no inicies sesión ahí hasta estar conforme.
 3. Publica y actualiza **todos los equipos el mismo día** con la campana. La v7 no sabe leer las firmas nuevas (trazos) y puede revivir borrados.
-4. Abre cada equipo con conexión y revisa en ⋯ que diga "Conectado" sin "por subir".
+4. Abre cada equipo con conexión y toca el círculo de tu cuenta: debe decir "Todo sincronizado".
 
 No requiere cambios en la base de datos. Usa la tabla `resguardos` y los buckets `originales` y `firmados` de v7.
 
@@ -33,6 +33,11 @@ No requiere cambios en la base de datos. Usa la tabla `resguardos` y los buckets
 - Dos personas pueden firmar el mismo resguardo sin conexión: se conservan ambas firmas.
 - El mismo PDF (nombre y contenido) recibe el mismo identificador en todos los equipos.
 - "Borrar definitivo" quita los PDFs y deja una marca `(borrado)` en la tabla. **No borres esas filas a mano.**
+
+## Traer PDFs de OneDrive
+
+- **Teléfono y tablet:** el botón de la nube abre el selector de archivos. Entra a tu carpeta de OneDrive y elige todos: la app solo toma los nuevos y omite los `-Firmados.pdf`. Android no permite enlazar la carpeta de forma permanente.
+- **PC con OneDrive instalado (Chrome o Edge):** el botón Carpeta la enlaza una vez y se revisa sola al abrir la app. Con sesión iniciada, lo que traiga la PC llega a los demás equipos.
 
 ## Publicar cambios
 

@@ -77,6 +77,7 @@ function confirmDialog(title, text, okLabel, cancelLabel){
 /* ============================================================
    Carga de PDFs (File System Access API + respaldo input)
 ============================================================ */
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const live = ()=> items.filter(it=>!it.purged);
 
 // Todo cambio local pasa por aquí: se guarda y queda pendiente de subir
@@ -157,22 +158,79 @@ async function scanFolderHandle(dir){
 }
 const fileKey = (name, size)=> (name||"") + "|" + (size||0);
 // "vistos": lo que ya se tomó de la carpeta, aunque después se haya borrado aquí
-async function importNewFromFolder(dir){
+// Importa solo lo nuevo. Omite lo ya tomado y los "-Firmados.pdf" que exporta esta app.
+async function importNew(sources){
   const seen = new Set(await Store.getMeta("vistos") || []);
-  const before = seen.size;
+  const before = seen.size, r = { added:0, known:0, signed:0, failed:0 };
   for (const it of items) if (!it.purged) seen.add(fileKey(it.fileName, it.size));
-  let added = 0;
   try{
-    for (const entry of await scanFolderHandle(dir)){
-      const f = await entry.getFile(), key = fileKey(f.name, f.size);
-      if (seen.has(key)) continue;
-      if (await addPdfBuffer(f.name, await f.arrayBuffer(), false)) added++;
-      seen.add(key);
+    for (let i=0;i<sources.length;i++){
+      if (/-Firmados\.pdf$/i.test(sources[i].name)){ r.signed++; continue; }
+      try{
+        const f = sources[i].getFile ? await sources[i].getFile() : sources[i], key = fileKey(f.name, f.size);
+        if (seen.has(key)){ r.known++; continue; }
+        if (sources.length > 1) toast(`Trayendo ${i+1} de ${sources.length}…`);
+        (await addPdfBuffer(f.name, await f.arrayBuffer(), false)) ? r.added++ : r.known++;
+        seen.add(key);
+      }catch(e){ console.error(e); r.failed++; }
     }
   } finally { if (seen.size !== before) await Store.setMeta("vistos", [...seen]); }
-  if (added) render();
-  return added;
+  if (r.added) render();
+  return r;
 }
+async function importNewFromFolder(dir){ return (await importNew(await scanFolderHandle(dir))).added; }
+
+/* ---------- OneDrive en teléfono y tablet ----------
+   Android no deja enlazar una carpeta de OneDrive (la app de OneDrive no la ofrece),
+   pero sí elegir sus archivos. Se eligen todos y aquí se filtra lo nuevo. */
+const isMobile = isIOS || /Android/.test(navigator.userAgent);
+const canLinkFolder = !isMobile && !!window.showDirectoryPicker;
+(function(){
+  const svg = d => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block">${d}</svg>`;
+  $("#folderIcon").innerHTML = svg(canLinkFolder
+    ? '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>'
+    : '<path d="M7 17.500A4.500 4.500 0 0 1 6.600 8.500 6 6 0 0 1 18 9.800a3.900 3.900 0 0 1 .5 7.700"/><path d="M12 11.500v8m0 0 3-3m-3 3-3-3"/>');
+  const t = canLinkFolder ? "Carpeta" : "OneDrive";
+  $("#folderLbl").textContent = t;
+  $("#btnFolder").title = canLinkFolder ? "Enlazar una carpeta de PDFs" : "Traer PDFs de OneDrive";
+  $("#btnFolder").setAttribute("aria-label", $("#btnFolder").title);
+  $("#odSteps").innerHTML = (isIOS
+    ? ["Toca <b>Explorar</b> y elige <b>OneDrive</b>.", "Abre la carpeta de resguardos.", "Toca <b>⋯</b>, <b>Seleccionar</b> y marca los PDFs."]
+    : ["Abre el menú <b>☰</b> y elige <b>OneDrive</b>.", "Entra a la carpeta de resguardos.", "Mantén presionado un PDF; luego usa <b>⋮</b> y <b>Seleccionar todo</b>."]
+  ).map(x=>`<li>${x}</li>`).join("");
+})();
+async function onFolderButton(){
+  if (canLinkFolder) return linkOrSyncFolder();
+  if (await Store.getMeta("odGuia")) pickFromOneDrive(); else $("#odBg").classList.add("show");
+}
+async function pickFromOneDrive(){
+  $("#odBg").classList.remove("show");
+  if (window.showOpenFilePicker){
+    try{
+      const hs = await window.showOpenFilePicker({ id:"onedrive", multiple:true, types:[{ description:"PDF", accept:{ "application/pdf":[".pdf"] } }] });
+      return takeFromOneDrive(hs);
+    }catch(e){ if (e && e.name==="AbortError") return; }
+  }
+  $("#odInput").click();
+}
+async function takeFromOneDrive(list){
+  if (!list.length) return;
+  const r = await importNew(list);
+  if (r.added || r.known) await Store.setMeta("odGuia", true);      // ya sabe cómo: no repetir la guía
+  const p = [r.added ? (r.added===1 ? "1 PDF nuevo" : r.added+" PDFs nuevos") : "Sin PDFs nuevos"];
+  if (r.known) p.push(r.known===1 ? "1 ya estaba" : r.known+" ya estaban");
+  if (r.signed) p.push(r.signed===1 ? "1 firmado omitido" : r.signed+" firmados omitidos");
+  if (r.failed) p.push(r.failed+" sin descargar");
+  toast(p.join(", "));
+}
+$("#odGo").addEventListener("click", pickFromOneDrive);
+$("#odClose").addEventListener("click", ()=> $("#odBg").classList.remove("show"));
+$("#odBg").addEventListener("click", e=>{ if (e.target.id==="odBg") e.currentTarget.classList.remove("show"); });
+$("#odInput").addEventListener("change", async e=>{
+  const files = [...e.target.files].filter(f=>/\.pdf$/i.test(f.name));
+  e.target.value = "";
+  await takeFromOneDrive(files);
+});
 
 async function linkOrSyncFolder(){
   if (!window.showDirectoryPicker){
@@ -470,7 +528,6 @@ function outNameOf(it){ return it.name.trim().replace(/[\\/:*?"<>|]+/g,"-").repl
 async function markExported(it){ it.exportedAt = Date.now(); it.status = "exportado"; await touch(it); }
 
 // iPhone/iPad: no hay "guardar en carpeta"; se usa la hoja Compartir → Guardar en Archivos
-const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function download(blob, name){
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click();
@@ -1103,7 +1160,7 @@ let qT;
 $("#search").addEventListener("input", (e)=>{ query = e.target.value.trim(); clearTimeout(qT); qT = setTimeout(render, 120); });
 $("#btnTrash").addEventListener("click", ()=>{ showTrash = !showTrash; if(showTrash) filter="todos"; render(); });
 $("#btnLoad").addEventListener("click", loadViaPicker);
-$("#btnFolder").addEventListener("click", linkOrSyncFolder);
+$("#btnFolder").addEventListener("click", onFolderButton);
 $("#btnSync").addEventListener("click", linkOrSyncFolder);
 $("#btnUnlink").addEventListener("click", unlinkFolder);
 
@@ -1149,12 +1206,14 @@ function b64ToAb(b64){
 }
 function openBackup(){
   const total=live().filter(i=>i.status!=="eliminado").length;
-  $("#backupMeta").textContent = `${total} resguardos en este dispositivo · ${sigProfiles.filter(hasSig).length} firmas IT guardadas`;
-  if (!window.Cloud) setCloudStatus("off","Nube no disponible");
-  else updateCloudUI();
+  $("#backupMeta").textContent = `En este equipo: ${total===1 ? "1 resguardo" : total+" resguardos"} y ${(n=> n===1 ? "1 firma" : n+" firmas")(sigProfiles.filter(hasSig).length)} de TI.`;
+  if (!cloud.run) updateCloudUI();
   $("#backupBg").classList.add("show");
 }
 $("#btnMore").addEventListener("click", openBackup);
+document.addEventListener("keydown", e=>{
+  if (e.key==="Escape" && !$("#modalBg").classList.contains("show")) for (const id of ["#odBg","#backupBg"]) $(id).classList.remove("show");
+});
 $("#backupClose").addEventListener("click", ()=> $("#backupBg").classList.remove("show"));
 $("#backupBg").addEventListener("click", (e)=>{ if(e.target.id==="backupBg") e.currentTarget.classList.remove("show"); });
 
@@ -1267,15 +1326,32 @@ async function loadItems(){
 const cloud = { user:null, channel:null, run:null, wantPull:false, again:false, timer:0, wait:0, failed:0 };
 const pending = ()=> items.filter(it=> it._dirty || !it.rev);
 
+// state: on (al día) · wait (en curso o por subir) · off (problema) · "" (sin sesión)
 function setCloudStatus(state, text){
-  const dot = $("#cloudDot"), st = $("#cloudStatus"), authBtn = $("#btnCloudAuth");
-  if (dot){ dot.className = "cloud-dot " + (state||""); }
-  if (st) st.textContent = text;
-  if (authBtn) authBtn.textContent = cloud.user ? "Cerrar sesión" : "Iniciar sesión";
+  const u = cloud.user, mail = (u && u.email) || "", meta = (u && u.user_metadata) || {};
+  const name = meta.full_name || meta.name || mail.split("@")[0];
+  for (const el of [$("#btnMore"), $("#acct")]){
+    el.classList.toggle("out", !u);
+    for (const s of ["on","wait","off"]) el.classList.toggle("is-"+s, s===state);
+    el.querySelector(".av-face").innerHTML = u ? escapeHtml((name[0]||"?").toUpperCase())
+      : '<svg width="55%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4.500 20.500c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg>';
+  }
+  $("#btnMore").setAttribute("aria-label", u ? `Cuenta de ${mail}. ${text}` : "Cuenta y respaldo. Sin sesión");
+  const full = meta.full_name || meta.name;
+  $("#acctName").textContent = u ? (full || mail) : "Sin sesión";
+  $("#acctMail").textContent = !u ? "Solo en este equipo" : full ? mail : "Cuenta activa";
+  $("#cloudStatus").textContent = text;
+  $("#btnSyncNow").hidden = !u; $("#btnLogin").hidden = !!u || !window.Cloud; $("#btnLogout").hidden = !u;
+  $("#btnSyncNow").disabled = !!cloud.run;
+  $("#btnSyncNow").textContent = cloud.run ? "Sincronizando…" : "Sincronizar ahora";
+}
+function ago(ts){
+  const m = Math.round((Date.now()-ts)/60000);
+  return m < 1 ? "hace un momento" : m < 60 ? `hace ${m} min` : fmtDate(ts);
 }
 
 async function cloudInit(){
-  if (!window.Cloud){ setCloudStatus("off","Nube no disponible"); return; }
+  if (!window.Cloud){ updateCloudUI(); return; }
   try{
     cloud.user = await window.Cloud.user();
   }catch(e){ cloud.user = null; }
@@ -1291,15 +1367,19 @@ async function cloudInit(){
   } else if (navigator.onLine){
     showLogin();           // pide sesión (se puede omitir)
   } else {
-    setCloudStatus("off","Sin conexión");
+    updateCloudUI();
   }
 }
 function updateCloudUI(){
-  const n = pending().length;
-  if (cloud.user && cloud.failed) setCloudStatus("off", `Sin sincronizar · ${n} por subir`);
-  else if (cloud.user) setCloudStatus("on", "Conectado: " + (cloud.user.email||"cuenta") + (n ? ` · ${n} por subir` : ""));
-  else setCloudStatus("off", "Sin sesión");
+  const n = pending().length, left = n===1 ? "1 cambio por subir" : n+" cambios por subir";
+  if (!window.Cloud) setCloudStatus("off", "La nube no está disponible en este momento.");
+  else if (!cloud.user) setCloudStatus("", "Inicia sesión para ver los mismos resguardos en todos los equipos.");
+  else if (!navigator.onLine) setCloudStatus(n ? "wait" : "off", n ? `Sin conexión. ${left} al volver la red.` : "Sin conexión.");
+  else if (cloud.failed) setCloudStatus("off", `No se pudo sincronizar${n ? ". "+left : ""}. Se reintentará solo.`);
+  else if (n) setCloudStatus("wait", left+".");
+  else setCloudStatus("on", cloud.okAt ? "Todo sincronizado "+ago(cloud.okAt)+"." : "Sesión activa.");
 }
+window.addEventListener("offline", ()=> updateCloudUI());
 
 function showLogin(){ $("#loginMsg").textContent=""; $("#loginBg").classList.add("show"); }
 function hideLogin(){ $("#loginBg").classList.remove("show"); }
@@ -1314,15 +1394,14 @@ $("#loginSubmit").addEventListener("click", async ()=>{
     startRealtime(); await syncAll();
   }catch(e){ $("#loginMsg").textContent = "No se pudo entrar. Revisa los datos."; }
 });
-$("#btnCloudAuth").addEventListener("click", async ()=>{
-  if (!window.Cloud){ toast("Nube no disponible"); return; }
-  if (cloud.user){
-    if (cloud.channel){ cloud.channel.unsubscribe(); cloud.channel = null; }
-    await window.Cloud.signOut(); cloud.user=null; updateCloudUI(); toast("Sesión cerrada");
-  } else { $("#backupBg").classList.remove("show"); showLogin(); }
+$("#btnLogin").addEventListener("click", ()=>{ $("#backupBg").classList.remove("show"); showLogin(); });
+$("#btnLogout").addEventListener("click", async ()=>{
+  const n = pending().length;
+  if (!await confirmDialog("Cerrar sesión", "Los resguardos siguen en este equipo, pero dejarán de sincronizarse." + (n ? ` Hay ${n} sin subir.` : ""), "Cerrar sesión")) return;
+  if (cloud.channel){ cloud.channel.unsubscribe(); cloud.channel = null; }
+  await window.Cloud.signOut(); cloud.user = null; cloud.okAt = 0; updateCloudUI(); toast("Sesión cerrada");
 });
 $("#btnSyncNow").addEventListener("click", async ()=>{
-  if (!cloud.user){ toast("Inicia sesión primero"); return; }
   toast(await syncAll() ? "Sincronizado" : "No se pudo sincronizar; se reintentará");
 });
 
@@ -1335,7 +1414,6 @@ function sync(pull){
   if (pull) cloud.wantPull = true;
   if (cloud.run){ cloud.again = true; return cloud.run; }
   cloud.run = (async ()=>{
-    setCloudStatus("sync","Sincronizando…");
     let ok = true;
     try{
       do{
@@ -1343,7 +1421,7 @@ function sync(pull){
         if (cloud.wantPull){ cloud.wantPull = false; if (await pullChanges()) render(); }
         await pushPending();
       } while (cloud.again);
-      cloud.failed = 0; cloud.wait = 0;
+      cloud.failed = 0; cloud.wait = 0; cloud.okAt = Date.now();
     }catch(e){
       console.error(e); ok = false; cloud.failed++;
       cloud.wait = Math.min(300000, (cloud.wait||7500)*2);      // 15 s, 30 s… hasta 5 min
@@ -1353,6 +1431,7 @@ function sync(pull){
     if (!ok && navigator.onLine) scheduleSync(cloud.again ? 1000 : cloud.wait);   // volvió la red a media vuelta
     return ok;
   })();
+  setCloudStatus("wait","Sincronizando…");
   return cloud.run;
 }
 
@@ -1464,6 +1543,7 @@ const ready = (async function init(){
   await loadProfiles();
   await loadItems();
   await renderFolderBar();
+  updateCloudUI();
   try{ if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
   autoSyncOnLaunch();
   cloudInit();
